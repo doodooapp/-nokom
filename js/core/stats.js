@@ -54,13 +54,19 @@ export function monthSummary(transactions, categories, key) {
   return { key, income, expense, saved, net: income - expense - saved, byCategory, topMerchants, uncategorized, count };
 }
 
-/** Gjennomsnittleg forbruk per kategori dei n føregåande månadene som har data. */
+/**
+ * Gjennomsnittleg forbruk per kategori dei n føregåande månadene.
+ * Berre heile månader blir tekne med: data må starte seinast den 3. i månaden,
+ * elles blir snittet misvisande (t.d. ein oktober med berre 6 dagar data).
+ */
 export function categoryAverages(transactions, categories, key, n = 3) {
   const months = [];
+  if (!transactions.length) return { months, avg: new Map() };
+  const firstDate = transactions.reduce((m, t) => (t.date < m ? t.date : m), transactions[0].date);
   const present = new Set(transactions.map((t) => monthKey(t.date)));
   for (let i = 1; i <= n; i++) {
     const k = addMonths(key, -i);
-    if (present.has(k)) months.push(k);
+    if (present.has(k) && firstDate <= `${k}-03`) months.push(k);
   }
   const totals = new Map();
   for (const k of months) {

@@ -189,6 +189,16 @@ try {
   const restored = parseBackup(backupText);
   check(`backup kan lesast inn att (${restored.transactions.length} transaksjonar)`, restored.transactions.length === 118 && restored.fixed.length === 2 && restored.rules.length === 1);
   check('filnamn på backup', /^pengekontroll-backup-\d{4}-\d{2}-\d{2}\.json$/.test(download.suggestedFilename()));
+  // Gjenoppretting: slett alt, last inn backupen att
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+  await page.click('.tabbar a[data-route="meir"]');
+  await page.setInputFiles('[data-testid="restore-input"]', await download.path());
+  await page.waitForSelector('dialog.sheet');
+  await page.click('dialog.sheet .sheet-actions button:has-text("Gjenopprett")');
+  await page.waitForSelector('text=Backupen er gjenoppretta');
+  st = await getState();
+  check('gjenoppretting gir same data att', st.transactions.length === 118 && st.fixed.length === 2 && st.rules.length === 1 && st.settings.payday === 25);
 
   console.log('\n■ Mørk modus og offline');
   await page.emulateMedia({ colorScheme: 'dark' });

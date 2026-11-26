@@ -1,5 +1,5 @@
 // Service worker: gjer at appen fungerer utan nett. Auk VERSION ved kvar endring av filene.
-const VERSION = '1.0.0';
+const VERSION = '1.0.1';
 const CACHE = `pengekontroll-${VERSION}`;
 const ASSETS = [
   './',

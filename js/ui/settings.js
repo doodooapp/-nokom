@@ -239,6 +239,6 @@ export function renderSettings(ctx) {
     categoriesCard(ctx),
     rulesCard(ctx),
     dataCard(ctx),
-    h('p', { class: 'tiny faint', style: { textAlign: 'center', margin: '20px 0 0' } }, 'Pengekontroll · versjon 1.0.0 · Data blir aldri sendt frå eininga.'));
+    h('p', { class: 'tiny faint', style: { textAlign: 'center', margin: '20px 0 0' } }, 'Pengekontroll · versjon 1.0.1 · Data blir aldri sendt frå eininga.'));
 }
 

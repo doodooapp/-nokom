@@ -291,6 +291,17 @@ describe('månadsoversikt', () => {
     assert.deepEqual(months, ['2026-10', '2026-09']);
     assert.equal(avg.get('bustad'), 950000);
   });
+  test('snittet hoppar over månader med delvis data', () => {
+    const txs = [
+      { date: '2026-10-26', amount: -10000, description: 'REMA', categoryId: 'daglegvarer' },
+      { date: '2026-11-10', amount: -50000, description: 'REMA', categoryId: 'daglegvarer' },
+    ];
+    const { months, avg } = categoryAverages(txs, cats, '2026-11');
+    assert.deepEqual(months, []);
+    assert.equal(avg.size, 0);
+    const full = [{ date: '2026-10-02', amount: -20000, description: 'REMA', categoryId: 'daglegvarer' }, ...txs];
+    assert.deepEqual(categoryAverages(full, cats, '2026-11').months, ['2026-10']);
+  });
 });
 
 describe('faste utgifter', () => {

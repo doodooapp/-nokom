@@ -8,7 +8,7 @@ import { renderImport } from './ui/import.js';
 import { renderFixed } from './ui/fixed.js';
 import { renderSettings } from './ui/settings.js';
 
-export const APP_VERSION = '1.0.0';
+export const APP_VERSION = '1.0.1';
 const STORAGE_KEY = 'pengekontroll.state';
 
 const ROUTES = {
