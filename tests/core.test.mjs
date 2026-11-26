@@ -14,7 +14,13 @@ import { readBankFile, rowsToTransactions, assignFingerprints, splitDuplicates, 
 import { DEFAULT_CATEGORIES, createCategorizer, recategorizeAll } from '../js/core/categories.js';
 import { monthSummary, categoryAverages } from '../js/core/stats.js';
 import { detectRecurring } from '../js/core/recurring.js';
-import { payDateFor, calendarPeriod, currentPeriod, occurrencesBetween, safeToSpend } from '../js/core/period.js';
+import { payDateFor, calendarPeriod, currentPeriod, occurrencesBetween, safeToSpend, periodByKey, periodKeyFor, periodLabel } from '../js/core/period.js';
+import { createFrames } from '../js/core/frames.js';
+import { budgetStatus, suggestBudgets } from '../js/core/budget.js';
+import { goalProgress } from '../js/core/goals.js';
+import { estimatedBalance, payoff, snowball, debtsAsFixed } from '../js/core/debt.js';
+import { subscriptionList } from '../js/core/subscriptions.js';
+import { trendSeries } from '../js/core/trends.js';
 import { defaultState, migrate, serializeBackup, parseBackup } from '../js/core/state.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -358,9 +364,10 @@ describe('lønningsperiode og disponibelt', () => {
     assert.equal(p.earlySalary, true);
     const r = safeToSpend({ today: '2026-12-22', settings, transactions: txs, categories: cats, fixed: [] });
     assert.equal(r.income, 3000000);
-    // Dagen etter den ordinære lønningsdagen høyrer den tidlege løna framleis til perioden
+    // Etter den ordinære lønningsdagen er perioden framleis den same (starta ved tidleg løn)
     const r2 = safeToSpend({ today: '2026-12-28', settings, transactions: txs, categories: cats, fixed: [] });
-    assert.equal(r2.period.start, '2026-12-23');
+    assert.equal(r2.period.start, '2026-12-21');
+    assert.equal(r2.period.payDate, '2026-12-23');
     assert.equal(r2.income, 3000000);
   });
   test('disponibelt: inntekt − forbruk − sparing − faste som står att − sparemål', () => {
@@ -416,8 +423,12 @@ describe('lagring og backup', () => {
     const state = defaultState('2026-11-26T10:00:00.000Z');
     state.transactions = txs.map((t) => ({ ...t, note: '', counterparty: t.counterparty ?? null, account: t.account ?? null, importedAt: null }));
     state.fixed = [{ id: 'f', name: 'Netflix', amount: 17900, day: 5, frequency: 'monthly', month: null, categoryId: 'abonnement', match: 'NETFLIX', active: true }];
-    state.settings = { payday: 25, weekendRule: 'before', expectedIncome: 3200000, savingsGoal: 200000 };
-    state.accounts = [{ number: '42021234567', name: 'Brukskonto', kind: 'bruk' }];
+    state.settings = { payday: 25, weekendRule: 'before', expectedIncome: 3200000, savingsGoal: 200000, goalsSince: '2026-11-01' };
+    state.accounts = [{ number: '42021234567', name: 'Brukskonto', kind: 'bruk', since: null }, { number: '42027654321', name: 'Sparekonto', kind: 'spare', since: '2026-11-01' }];
+    state.budgets = [{ categoryId: 'daglegvarer', amount: 500000 }];
+    state.goals = [{ id: 'g1', name: 'Buffer', icon: '🛟', target: 1000000, start: 50000, deadline: '2027-06-01' }];
+    state.debts = [{ id: 'd1', name: 'Resurs', balance: 1200000, balanceDate: '2026-11-20', payment: 50000, day: 18, rate: 22.5, match: 'RESURS', autoDeduct: true }];
+    state.subscriptions = { NETFLIX: { status: 'cancel', date: '2026-11-26' } };
     const back = parseBackup(serializeBackup(state));
     assert.deepEqual(back, state);
   });
@@ -432,5 +443,238 @@ describe('lagring og backup', () => {
     const m = migrate({ app: 'okonomi-kontroll', version: 1, categories: [], transactions: [{ id: 'x', date: '2026-11-01', amount: -100, description: 'a', categoryId: 'finst-ikkje' }] });
     assert.equal(m.categories.length, DEFAULT_CATEGORIES.length);
     assert.equal(m.transactions[0].categoryId, 'ukategorisert');
+  });
+});
+
+// ───────────────────────── Fase 2 ─────────────────────────
+const p29 = { payday: 29, weekendRule: 'before', expectedIncome: null, savingsGoal: 0, goalsSince: null };
+const salary = (date, amount = 3862255) => ({ id: `s${date}`, date, amount, description: 'HYDRO ALUMINIUM AS', categoryId: 'lon' });
+const tx = (date, amount, categoryId, description = categoryId) => ({ id: `${date}${amount}${description}`, date, amount, categoryId, description });
+
+describe('lønningsperiodar (fase 2)', () => {
+  test('lønningsdag 29 med helg og raude dagar', () => {
+    assert.equal(payDateFor(2026, 10, 29), '2026-10-29'); // torsdag
+    assert.equal(payDateFor(2026, 11, 29), '2026-11-27'); // sundag → fredag
+    assert.equal(payDateFor(2026, 12, 29), '2026-12-29'); // tysdag
+    assert.equal(payDateFor(2027, 2, 29), '2027-02-26'); // 28. feb er sundag → fredag 26.
+    // 29.3.2027 er 2. påskedag; 28.–27. er helg, 26. langfredag og 25. skjærtorsdag → onsdag 24.
+    assert.equal(payDateFor(2027, 3, 29), '2027-03-24');
+  });
+  test('periodar heng saman utan hol eller overlapp', () => {
+    const txs = [salary('2026-10-29'), salary('2026-11-27')];
+    let prev = null;
+    for (let i = 0; i < 18; i++) {
+      const key = `2026-${String(i % 12 + 1).padStart(2, '0')}`.replace(/^2026-(\d\d)$/, (m, mm) => (i >= 12 ? `2027-${mm}` : `2026-${mm}`));
+      const p = periodByKey(key, p29, txs, cats);
+      assert.ok(p.start < p.next, key);
+      if (prev) assert.equal(prev.next, p.start, `${prev.key} → ${key}`);
+      prev = p;
+    }
+  });
+  test('periodKeyFor finn rett periode, også rundt tidleg løn', () => {
+    const txs = [salary('2026-10-29'), salary('2026-12-23')]; // desember-løna kom tidleg
+    assert.equal(periodKeyFor('2026-10-28', p29, txs, cats), '2026-09');
+    assert.equal(periodKeyFor('2026-10-29', p29, txs, cats), '2026-10');
+    assert.equal(periodKeyFor('2026-11-26', p29, txs, cats), '2026-10');
+    assert.equal(periodKeyFor('2026-11-27', p29, txs, cats), '2026-11');
+    assert.equal(periodKeyFor('2026-12-22', p29, txs, cats), '2026-11');
+    assert.equal(periodKeyFor('2026-12-23', p29, txs, cats), '2026-12');
+    const dec = periodByKey('2026-12', p29, txs, cats);
+    assert.equal(dec.start, '2026-12-23');
+    assert.equal(dec.earlySalary, true);
+    assert.equal(periodByKey('2026-11', p29, txs, cats).next, '2026-12-23');
+  });
+  test('periodetekst', () => {
+    assert.equal(periodLabel('2026-10-29', '2026-11-27'), '29. okt. – 26. nov. 2026');
+    assert.equal(periodLabel('2026-12-29', '2027-01-29'), '29. des. 2026 – 28. jan. 2027');
+  });
+});
+
+describe('rammer: periode eller månad', () => {
+  const base = defaultState();
+  test('utan lønningsdag blir det kalendermånader', () => {
+    const f = createFrames({ ...base, transactions: [tx('2026-11-03', -1000, 'daglegvarer')] }, '2026-11-26');
+    assert.equal(f.mode, 'month');
+    assert.equal(f.current, '2026-11');
+    assert.equal(f.get('2026-11').label, 'November 2026');
+    assert.equal(f.get('2026-11').to, '2026-12-01');
+  });
+  test('med lønningsdag blir det lønningsperiodar, og summane følgjer perioden', () => {
+    const transactions = [salary('2026-10-29'), tx('2026-10-28', -10000, 'daglegvarer'), tx('2026-10-30', -20000, 'daglegvarer'), tx('2026-11-26', -5000, 'kiosk'), tx('2026-11-27', -7000, 'kiosk')];
+    const f = createFrames({ ...base, settings: p29, transactions }, '2026-11-26');
+    assert.equal(f.mode, 'period');
+    assert.equal(f.current, '2026-10');
+    assert.equal(f.get('2026-10').label, '29. okt. – 26. nov. 2026');
+    const s = f.summary('2026-10');
+    assert.equal(s.income, 3862255);
+    assert.equal(s.expense, 25000);
+    assert.deepEqual(f.keysWithData(), ['2026-11', '2026-10', '2026-09']);
+  });
+  test('snitt brukar berre periodar som er heilt dekte av data', () => {
+    const transactions = [
+      tx('2026-08-30', -30000, 'daglegvarer'), salary('2026-08-28'), // august-perioden: data frå 28.8 (dekt)
+      salary('2026-09-29'), tx('2026-10-05', -50000, 'daglegvarer'),
+      salary('2026-10-29'), tx('2026-11-05', -40000, 'daglegvarer'),
+    ];
+    const f = createFrames({ ...base, settings: p29, transactions }, '2026-11-26');
+    const a = f.averages('2026-10');
+    assert.deepEqual(a.keys, ['2026-09', '2026-08']);
+    assert.equal(a.avg.get('daglegvarer'), 40000);
+    // Data som startar på sjølve periodestarten tel som dekt
+    const fromStart = createFrames({ ...base, settings: p29, transactions: transactions.slice(2) }, '2026-11-26');
+    assert.deepEqual(fromStart.averages('2026-10').keys, ['2026-09']);
+    // Data som startar 6 dagar ut i perioden tel ikkje
+    const late = createFrames({ ...base, settings: p29, transactions: transactions.slice(3) }, '2026-11-26');
+    assert.deepEqual(late.averages('2026-10').keys, []);
+  });
+});
+
+describe('budsjett', () => {
+  test('status: innanfor, nær grensa og over', () => {
+    const summary = { byCategory: [{ categoryId: 'daglegvarer', amount: 450000 }, { categoryId: 'mat-ute', amount: 250000 }, { categoryId: 'kiosk', amount: 10000 }] };
+    const r = budgetStatus([
+      { categoryId: 'daglegvarer', amount: 500000 }, { categoryId: 'mat-ute', amount: 200000 }, { categoryId: 'kiosk', amount: 100000 }, { categoryId: 'klede', amount: 0 },
+    ], summary, { from: '2026-10-29', to: '2026-11-27' }, '2026-11-24');
+    assert.deepEqual(r.rows.map((x) => [x.categoryId, x.status]), [['mat-ute', 'over'], ['daglegvarer', 'near'], ['kiosk', 'ok']]);
+    assert.equal(r.limit, 800000);
+    assert.equal(r.spent, 710000);
+    assert.equal(r.over, 1);
+    assert.equal(r.daysLeft, 3);
+    assert.equal(r.rows.find((x) => x.categoryId === 'kiosk').perDayLeft, 30000);
+  });
+  test('forslag rundar opp til heile hundrelappar', () => {
+    const s = suggestBudgets(new Map([['daglegvarer', 721212], ['kiosk', 72400], ['null', 0]]));
+    assert.equal(s.get('daglegvarer'), 730000);
+    assert.equal(s.get('kiosk'), 80000);
+    assert.equal(s.has('null'), false);
+  });
+});
+
+describe('sparemål', () => {
+  const goals = [
+    { id: 'buffer', name: 'Buffer', target: 1000000, start: 100000, deadline: '2027-05-26' },
+    { id: 'ferie', name: 'Ferie', target: 500000, start: 0, deadline: null },
+  ];
+  test('sparing blir fordelt i rekkjefølgje, og uttak trekkjer frå', () => {
+    const txs = [tx('2026-11-01', -300000, 'sparing'), tx('2026-11-10', -800000, 'sparing'), tx('2026-11-15', 50000, 'sparing'), tx('2026-10-01', -999999, 'sparing'), tx('2026-11-20', -40000, 'daglegvarer')];
+    const r = goalProgress(goals, txs, cats, '2026-11-01', '2026-11-26');
+    assert.equal(r.pool, 1050000);
+    assert.equal(r.rows[0].saved, 1000000);
+    assert.equal(r.rows[0].done, true);
+    assert.equal(r.rows[1].saved, 150000);
+    assert.equal(r.rows[1].remaining, 350000);
+    assert.equal(r.unallocated, 0);
+  });
+  test('kor mykje som må setjast av per månad for å nå fristen', () => {
+    const r = goalProgress(goals, [], cats, '2026-11-01', '2026-11-26');
+    assert.equal(r.rows[0].saved, 100000);
+    assert.equal(r.rows[0].monthsLeft, 6);
+    assert.equal(r.rows[0].perMonth, 150000);
+    assert.equal(r.rows[1].perMonth, null);
+    assert.equal(r.perMonthTotal, 150000);
+  });
+  test('utan startdato blir ingen overføringar rekna med', () => {
+    assert.equal(goalProgress(goals, [tx('2026-11-01', -300000, 'sparing')], cats, null, '2026-11-26').pool, 0);
+  });
+});
+
+describe('gjeld', () => {
+  test('nedbetaling utan og med rente', () => {
+    assert.deepEqual(payoff(1000000, 250000, 0), { months: 4, totalInterest: 0, neverPaysOff: false });
+    const r = payoff(1000000, 100000, 24);
+    assert.equal(r.months, 12); // −ln(1 − 0,02·10 000/1 000) / ln(1,02) ≈ 11,3 → 12 månader
+    assert.ok(r.totalInterest > 100000 && r.totalInterest < 130000, String(r.totalInterest));
+    assert.equal(payoff(1000000, 20000, 24).neverPaysOff, true); // renta (20 000) et opp heile betalinga
+    assert.equal(payoff(0, 0).months, 0);
+  });
+  test('estimert saldo trekkjer frå betalingar etter saldodatoen', () => {
+    const d = { id: 'r', name: 'Resurs', balance: 1000000, balanceDate: '2026-11-01', payment: 50000, day: 18, rate: 20, match: 'RESURS', autoDeduct: true };
+    const txs = [tx('2026-10-18', -50000, 'kreditt', 'Resurs Bank AB NUF'), tx('2026-11-18', -50000, 'kreditt', 'Resurs Bank AB NUF'), tx('2026-11-19', -999, 'kreditt', 'WALLEY')];
+    const e = estimatedBalance(d, txs, '2026-11-26');
+    assert.equal(e.balance, 950000);
+    assert.equal(e.payments.length, 1);
+    assert.equal(estimatedBalance({ ...d, autoDeduct: false }, txs, '2026-11-26').balance, 1000000);
+  });
+  test('snøball betalar minste gjeld først og flyttar beløpet vidare', () => {
+    const r = snowball([
+      { id: 'klarna', balance: 100000, payment: 50000, rate: 0 },
+      { id: 'resurs', balance: 600000, payment: 100000, rate: 0 },
+    ]);
+    assert.deepEqual(r.order.map((o) => o.id), ['klarna', 'resurs']);
+    assert.equal(r.order[0].month, 2);
+    assert.equal(r.months, 5); // 700 000 / 150 000 per månad
+    assert.equal(r.totalInterest, 0);
+    assert.equal(snowball([{ id: 'x', balance: 100000, payment: 100, rate: 50 }]).neverPaysOff, true);
+  });
+  test('gjeld blir faste trekk, men ikkje dobbelt', () => {
+    const debts = [
+      { id: 'a', name: 'Resurs', balance: 30000, balanceDate: '2026-11-01', payment: 50000, day: 18, rate: null, match: 'RESURS', autoDeduct: true },
+      { id: 'b', name: 'Walley', balance: 200000, balanceDate: '2026-11-01', payment: 25000, day: 22, rate: null, match: 'WALLEY', autoDeduct: true },
+    ];
+    const f = debtsAsFixed(debts, [{ name: 'Walley', match: 'WALLEY' }], [], '2026-11-26');
+    assert.equal(f.length, 1);
+    assert.equal(f[0].amount, 30000); // aldri meir enn saldoen
+    assert.equal(f[0].day, 18);
+  });
+});
+
+describe('abonnement', () => {
+  test('liste med pris per år og varsel om trekk etter oppseiing', () => {
+    const state = defaultState();
+    state.transactions = [];
+    for (const m of ['09', '10', '11']) {
+      state.transactions.push(tx(`2026-${m}-05`, -17900, 'abonnement', 'NETFLIX.COM'));
+      state.transactions.push(tx(`2026-${m}-12`, -12900, 'abonnement', 'SPOTIFY P2A3'));
+      state.transactions.push(tx(`2026-${m}-01`, -950000, 'bustad', 'Husleie Utleiefirma'));
+    }
+    state.subscriptions = { NETFLIX: { status: 'cancelled', date: '2026-10-10' }, SPOTIFY: { status: 'cancel', date: '2026-11-20' } };
+    state.fixed = [{ id: 'f1', name: 'iCloud', amount: 1200, day: 3, frequency: 'monthly', categoryId: 'abonnement', match: 'ICLOUD', active: true }];
+    const r = subscriptionList(state, '2026-11-26');
+    const keys = r.items.map((i) => i.key);
+    assert.ok(keys.includes('NETFLIX') && keys.includes('SPOTIFY') && keys.includes('fast:f1'));
+    assert.ok(!keys.some((k) => k.startsWith('HUSLEIE')), 'husleige er ikkje abonnement');
+    const nf = r.items.find((i) => i.key === 'NETFLIX');
+    assert.equal(nf.count, 3);
+    assert.deepEqual(nf.chargedAfterCancel, ['2026-11-05']);
+    assert.equal(r.items.find((i) => i.key === 'fast:f1').perYear, 14400);
+    assert.equal(r.potentialPerYear, nf.perYear + r.items.find((i) => i.key === 'SPOTIFY').perYear);
+  });
+});
+
+describe('utvikling', () => {
+  test('seks periodar, eldste først', () => {
+    const transactions = [salary('2026-10-29'), tx('2026-11-02', -40000, 'daglegvarer'), tx('2026-09-30', -10000, 'kiosk')];
+    const f = createFrames({ ...defaultState(), settings: p29, transactions }, '2026-11-26');
+    const s = trendSeries(f, f.current, 6);
+    assert.equal(s.length, 6);
+    assert.equal(s[5].key, '2026-10');
+    assert.equal(s[5].expense, 40000);
+    assert.equal(s[5].isCurrent, true);
+    assert.equal(s[4].expense, 10000);
+    assert.equal(s[0].hasData, false);
+  });
+});
+
+describe('sparekonto og migrering', () => {
+  test('sparekonto vinn over tekstregel frå og med datoen han vart markert', () => {
+    const accounts = [{ number: '111', kind: 'bruk' }, { number: '999', kind: 'spare', since: '2026-12-01' }];
+    const c = createCategorizer({ categories: cats, accounts, userRules: [{ id: 'r', field: 'text', pattern: 'Jørgen Haugland', categoryId: 'overforing' }] });
+    assert.equal(c({ description: 'Jørgen Haugland', amount: -100000, date: '2026-11-15', account: '111', counterparty: '999' }), 'overforing');
+    assert.equal(c({ description: 'Jørgen Haugland', amount: -100000, date: '2026-12-02', account: '111', counterparty: '999' }), 'sparing');
+    assert.equal(c({ description: 'Jørgen Haugland', amount: 30000, date: '2026-12-03', account: '111', counterparty: '999' }), 'sparing');
+    assert.equal(c({ description: 'Jørgen Haugland', amount: -100, date: '2026-12-03', account: '111', counterparty: '555' }), 'overforing');
+  });
+  test('backup frå versjon 1 blir oppgradert', () => {
+    const v1 = { app: 'okonomi-kontroll', version: 1, transactions: [], accounts: [{ number: '1', name: 'B', kind: 'bruk' }], settings: { payday: 29, weekendRule: 'before', expectedIncome: null, savingsGoal: 0 } };
+    const m = migrate(v1);
+    assert.equal(m.version, 2);
+    assert.deepEqual([m.budgets, m.goals, m.debts, m.subscriptions], [[], [], [], {}]);
+    assert.equal(m.settings.goalsSince, null);
+    assert.equal(m.accounts[0].since, null);
+  });
+  test('ugyldig gjeld og sparemål blir avviste med forklaring', () => {
+    assert.throws(() => migrate({ app: 'okonomi-kontroll', version: 2, debts: [{ id: 'd', name: 'x', balance: 1, balanceDate: 'i går', payment: 1 }] }), /saldodato/);
+    assert.throws(() => migrate({ app: 'okonomi-kontroll', version: 2, goals: [{ id: 'g', name: 'x', target: 0 }] }), /målbeløp/);
+    assert.throws(() => migrate({ app: 'okonomi-kontroll', version: 2, debts: [{ id: 'd', name: 'x', balance: 1, balanceDate: '2026-11-01', payment: 1, rate: 150 }] }), /rente/);
   });
 });

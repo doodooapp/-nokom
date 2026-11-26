@@ -15,10 +15,10 @@ export function kindIndex(categories) {
 }
 
 /**
- * Samandrag for éin kalendermånad (key "ÅÅÅÅ-MM").
+ * Samandrag for datoane i [from, to) (ISO, to er eksklusiv).
  * Alle summar er i øre. expense og saved er positive tal.
  */
-export function monthSummary(transactions, categories, key) {
+export function rangeSummary(transactions, categories, from, to) {
   const kinds = kindIndex(categories);
   let income = 0;
   let expense = 0;
@@ -28,7 +28,7 @@ export function monthSummary(transactions, categories, key) {
   const byCat = new Map();
   const byMerchant = new Map();
   for (const t of transactions) {
-    if (monthKey(t.date) !== key) continue;
+    if (t.date < from || t.date >= to) continue;
     count++;
     const kind = kinds.get(t.categoryId) ?? 'expense';
     if (t.categoryId === 'ukategorisert') uncategorized++;
@@ -51,7 +51,12 @@ export function monthSummary(transactions, categories, key) {
   const totalPositive = byCategory.reduce((s, c) => s + c.amount, 0);
   for (const c of byCategory) c.share = totalPositive ? c.amount / totalPositive : 0;
   const topMerchants = [...byMerchant.values()].sort((a, b) => b.amount - a.amount);
-  return { key, income, expense, saved, net: income - expense - saved, byCategory, topMerchants, uncategorized, count };
+  return { from, to, income, expense, saved, net: income - expense - saved, byCategory, topMerchants, uncategorized, count };
+}
+
+/** Samandrag for éin kalendermånad (key "ÅÅÅÅ-MM"). */
+export function monthSummary(transactions, categories, key) {
+  return { key, ...rangeSummary(transactions, categories, `${key}-01`, `${addMonths(key, 1)}-01`) };
 }
 
 /**

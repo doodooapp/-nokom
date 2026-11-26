@@ -5,19 +5,23 @@ import { todayISO } from './core/dates.js';
 import { renderOverview } from './ui/overview.js';
 import { renderTransactions } from './ui/transactions.js';
 import { renderImport } from './ui/import.js';
-import { renderFixed } from './ui/fixed.js';
+import { renderPlan } from './ui/plan.js';
+import { renderTrends } from './ui/trends.js';
 import { renderSettings } from './ui/settings.js';
 
-export const APP_VERSION = '1.0.1';
+export const APP_VERSION = '1.1.0';
 const STORAGE_KEY = 'pengekontroll.state';
 
 const ROUTES = {
   oversikt: { title: 'Oversikt', render: renderOverview, icon: 'home', tab: 'Oversikt' },
   transaksjonar: { title: 'Transaksjonar', render: renderTransactions, icon: 'list', tab: 'Liste' },
-  faste: { title: 'Faste utgifter', render: renderFixed, icon: 'repeat', tab: 'Faste' },
+  plan: { title: 'Plan', render: renderPlan, icon: 'target', tab: 'Plan' },
   importer: { title: 'Importer', render: renderImport, icon: 'upload', tab: 'Importer' },
   meir: { title: 'Innstillingar', render: renderSettings, icon: 'settings', tab: 'Meir' },
+  utvikling: { title: 'Utvikling', render: renderTrends, hidden: true },
 };
+// Gamle adresser
+const ALIASES = { faste: ['plan', 'vis=faste'] };
 
 let state = null;
 
@@ -47,7 +51,8 @@ function saveState() {
 
 function parseRoute() {
   const hash = location.hash.replace(/^#\/?/, '');
-  const [path, query = ''] = hash.split('?');
+  let [path, query = ''] = hash.split('?');
+  if (ALIASES[path]) [path, query] = [ALIASES[path][0], [ALIASES[path][1], query].filter(Boolean).join('&')];
   const name = ROUTES[path] ? path : 'oversikt';
   return { name, params: new URLSearchParams(query) };
 }
@@ -92,8 +97,9 @@ function render() {
   const def = ROUTES[route.name];
   document.getElementById('title').textContent = def.title;
   document.title = `${def.title} · Pengekontroll`;
+  const activeTab = def.hidden ? 'oversikt' : route.name;
   for (const a of document.querySelectorAll('.tabbar a')) {
-    if (a.dataset.route === route.name) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+    if (a.dataset.route === activeTab) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   }
   const view = document.getElementById('view');
   document.querySelectorAll('.fab').forEach((el) => el.remove());
@@ -109,7 +115,7 @@ function render() {
 
 function buildTabbar() {
   const nav = document.querySelector('.tabbar-inner');
-  nav.replaceChildren(...Object.entries(ROUTES).map(([name, def]) => h('a', { href: `#/${name}`, 'data-route': name },
+  nav.replaceChildren(...Object.entries(ROUTES).filter(([, def]) => !def.hidden).map(([name, def]) => h('a', { href: `#/${name}`, 'data-route': name },
     icon(def.icon), h('span', {}, def.tab))));
 }
 

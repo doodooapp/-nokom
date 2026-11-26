@@ -5,6 +5,7 @@ import { MONTH_NAMES, formatDateShort, addMonths, monthKey } from '../core/dates
 import { newId } from '../core/text.js';
 import { detectRecurring } from '../core/recurring.js';
 import { fixedStatus, currentPeriod } from '../core/period.js';
+import { subscriptionCard } from './subscriptions.js';
 
 function monthlyCost(f) {
   return f.frequency === 'yearly' ? Math.round(f.amount / 12) : f.amount;
@@ -168,6 +169,8 @@ export function renderFixed(ctx) {
   } else if (state.transactions.length && !state.fixed.length) {
     root.append(notice('info', 'Appen treng transaksjonar frå minst to månader for å finne faste trekk automatisk.'));
   }
+  if (state.transactions.length || state.fixed.length) root.append(subscriptionCard(ctx));
+  if (state.debts?.length) root.append(h('p', { class: 'tiny muted', style: { margin: '0 4px' } }, 'Månadlege betalingar på gjeld (under «Gjeld») blir òg rekna med i «Disponibelt til lønning».'));
   return root;
 }
 

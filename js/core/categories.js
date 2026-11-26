@@ -131,7 +131,14 @@ function pickRule(matches, amount, categoriesById) {
 export function createCategorizer({ categories, userRules = [], accounts = [] }) {
   const categoriesById = new Map(categories.map((c) => [c.id, c]));
   const compiledUser = compileUserRules(userRules);
-  const accountKinds = new Map(accounts.map((a) => [a.number, a.kind]));
+  const accountsByNumber = new Map(accounts.map((a) => [a.number, a]));
+  // Ein sparekonto tel som sparing frå datoen han vart markert (since); før det er det vanleg overføring
+  const kindAt = (number, date) => {
+    const a = number ? accountsByNumber.get(number) : undefined;
+    if (!a) return undefined;
+    if (a.kind === 'spare' && a.since && date < a.since) return 'bruk';
+    return a.kind;
+  };
   const fallbackExpense = categoriesById.has(UNCATEGORIZED) ? UNCATEGORIZED : categories[0]?.id;
   const fallbackIncome = categoriesById.has(OTHER_INCOME) ? OTHER_INCOME : fallbackExpense;
 
@@ -139,23 +146,24 @@ export function createCategorizer({ categories, userRules = [], accounts = [] })
     const norm = normalizeText(tx.description);
     const amount = tx.amount;
 
-    // 1) Brukaren sine eigne reglar vinn alltid
-    const userMatches = compiledUser.filter((r) => (r.field === 'account'
-      ? r.account === tx.counterparty
-      : r.compiled.test(norm)));
-    const userPick = pickRule(userMatches, amount, categoriesById);
+    const ownKind = kindAt(tx.account, tx.date);
+    const otherKind = kindAt(tx.counterparty, tx.date);
+
+    // 1) Reglar brukaren har laga for eit bestemt kontonummer
+    const accountPick = pickRule(compiledUser.filter((r) => r.field === 'account' && r.account === tx.counterparty), amount, categoriesById);
+    if (accountPick) return accountPick.categoryId;
+
+    // 2) Pengar til/frå ein konto brukaren har merkt som sparekonto
+    if (otherKind === 'spare' && (ownKind ?? 'bruk') === 'bruk' && categoriesById.has(SAVING)) return SAVING;
+
+    // 3) Brukaren sine tekstreglar
+    const userPick = pickRule(compiledUser.filter((r) => r.field !== 'account' && r.compiled.test(norm)), amount, categoriesById);
     if (userPick) return userPick.categoryId;
 
-    // 2) Overføringar mellom eigne kontoar
-    const ownKind = tx.account ? accountKinds.get(tx.account) : undefined;
-    const otherKind = tx.counterparty ? accountKinds.get(tx.counterparty) : undefined;
-    if (otherKind) {
-      const fromSpendingToSavings = (ownKind ?? 'bruk') === 'bruk' && otherKind === 'spare';
-      if (fromSpendingToSavings && categoriesById.has(SAVING)) return SAVING;
-      if (categoriesById.has(TRANSFER)) return TRANSFER;
-    }
+    // 4) Andre overføringar mellom eigne kontoar
+    if (otherKind && categoriesById.has(TRANSFER)) return TRANSFER;
 
-    // 3) Innebygde reglar
+    // 5) Innebygde reglar
     const defaultPick = pickRule(DEFAULT_RULES.filter((r) => r.compiled.test(norm)), amount, categoriesById);
     if (defaultPick) return defaultPick.categoryId;
 

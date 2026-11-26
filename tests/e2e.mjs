@@ -9,6 +9,9 @@ import { safeToSpend } from '../js/core/period.js';
 import { monthSummary } from '../js/core/stats.js';
 import { formatKr } from '../js/core/money.js';
 import { parseBackup } from '../js/core/state.js';
+import { createFrames } from '../js/core/frames.js';
+import { budgetStatus } from '../js/core/budget.js';
+import { debtsAsFixed, estimatedBalance } from '../js/core/debt.js';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
@@ -114,7 +117,8 @@ try {
   await shot('05-innstillingar');
 
   console.log('\n■ Faste utgifter');
-  await page.click('.tabbar a[data-route="faste"]');
+  await page.click('.tabbar a[data-route="plan"]');
+  await page.click('[data-testid="plan-faste"]');
   await page.waitForSelector('[data-testid="suggestions"]');
   const sugCount = await page.locator('[data-testid="accept-suggestion"]').count();
   check(`forslag blir viste (${sugCount})`, sugCount >= 8);
@@ -140,7 +144,107 @@ try {
   await page.click('text=Vis utrekninga');
   await shot('01-oversikt');
 
+  console.log('\n■ Oversikt følgjer lønningsperioden');
+  const TODAY = '2026-11-26';
+  check('periode 25. nov. – 22. des. 2026', (await page.textContent('[data-testid="month-label"]')) === '25. nov. – 22. des. 2026');
+  await page.click('button[aria-label="Førre periode"]');
+  await page.waitForFunction(() => document.querySelector('[data-testid="month-label"]')?.textContent.startsWith('23. okt.'));
+  check('førre periode er 23. okt. – 24. nov. 2026', (await page.textContent('[data-testid="month-label"]')) === '23. okt. – 24. nov. 2026');
+  st = await getState();
+  let frames = createFrames(st, TODAY);
+  const ps = frames.summary('2026-10');
+  check(`inn i perioden = ${norm(formatKr(ps.income))}`, norm(await page.textContent('[data-testid="income"]')) === norm(formatKr(ps.income)));
+  check(`brukt i perioden = ${norm(formatKr(ps.expense))}`, norm(await page.textContent('[data-testid="expense"]')) === norm(formatKr(ps.expense)));
+  check('utviklingskort blir vist', await page.isVisible('[data-testid="trend-card"]'));
+  await noHScroll('oversikt (periode)');
+
+  console.log('\n■ Budsjett');
+  await page.goto(`${base}#/plan?vis=budsjett`);
+  await page.click('[data-testid="fill-suggestions"]');
+  await page.fill('input[data-category="mat-ute"]', '300');
+  await page.click('[data-testid="save-budget"]');
+  await page.waitForSelector('[data-testid="budget-status"]');
+  st = await getState();
+  check(`budsjett lagra (${st.budgets.length} kategoriar)`, st.budgets.length >= 5 && st.budgets.find((b) => b.categoryId === 'mat-ute')?.amount === 30000);
+  frames = createFrames(st, TODAY);
+  const bs = budgetStatus(st.budgets, frames.summary(frames.current), frames.get(frames.current), TODAY);
+  check(`budsjett-total stemmer (${norm(formatKr(bs.spent))} av ${norm(formatKr(bs.limit))})`, norm(await page.textContent('[data-testid="budget-status"] .big-number')) === norm(`${formatKr(bs.spent)} av ${formatKr(bs.limit)}`));
+  await noHScroll('budsjett');
+  await shot('07-budsjett');
+  await page.goto(`${base}#/oversikt`);
+  check('budsjettkort på oversikta', await page.isVisible('[data-testid="budget-card"]'));
+
+  console.log('\n■ Sparemål');
+  await page.goto(`${base}#/plan?vis=sparing`);
+  await page.click('[data-testid="goal-template-Buffer"]');
+  await page.fill('dialog.sheet input[type="date"]', '2027-05-26');
+  await page.click('dialog.sheet .sheet-actions button:has-text("Legg til")');
+  await page.waitForSelector('dialog.sheet', { state: 'detached' });
+  st = await getState();
+  check('buffermål lagra', st.goals.length === 1 && st.goals[0].target === 1000000 && st.goals[0].deadline === '2027-05-26');
+  check('sparing blir spora frå i dag', st.settings.goalsSince === TODAY);
+  await page.selectOption('[data-testid="savings-account"]', 'new');
+  await page.fill('input[placeholder^="Kontonummer"]', '4202.76.54321');
+  await page.click('[data-testid="set-savings-account"]');
+  st = await getState();
+  const spare = st.accounts.find((a) => a.number === '42027654321');
+  check('sparekonto lagra frå i dag', spare?.kind === 'spare' && spare.since === TODAY);
+  check('tilrådd sparing blir vist', await page.isVisible('[data-testid="use-recommended"]'));
+  await page.click('[data-testid="use-recommended"]');
+  st = await getState();
+  check(`sparing per lønning sett til ${st.settings.savingsGoal / 100} kr (6 mnd til 10 000 kr)`, st.settings.savingsGoal === 170000);
+  await noHScroll('sparing');
+  await shot('08-sparing');
+
+  console.log('\n■ Gjeld');
+  await page.goto(`${base}#/plan?vis=gjeld`);
+  await page.click('[data-testid="debt-template-RESURS"]');
+  await page.fill('[data-testid="debt-balance"]', '12 000');
+  await page.fill('[data-testid="debt-payment"]', '500');
+  await page.selectOption('dialog.sheet select', '18');
+  await page.fill('dialog.sheet input[placeholder="T.d. 22,9"]', '22,9');
+  await page.click('dialog.sheet .sheet-actions button:has-text("Legg til")');
+  await page.waitForSelector('[data-testid="debt-summary"]');
+  st = await getState();
+  check('gjeld lagra', st.debts.length === 1 && st.debts[0].balance === 1200000 && st.debts[0].rate === 22.9 && st.debts[0].day === 18 && st.debts[0].match === 'RESURS');
+  check('total gjeld 12 000 kr', norm(await page.textContent('[data-testid="debt-total"]')) === norm(formatKr(estimatedBalance(st.debts[0], st.transactions, TODAY).balance)));
+  check('gjeldfri-dato blir vist', /Gjeldfri i/.test(await page.textContent('[data-testid="debt-free"]')));
+  await page.fill('[data-testid="debt-extra"]', '500');
+  check('ekstra betaling gir tidlegare gjeldfri', /månader tidlegare/.test(await page.textContent('[data-testid="debt-extra-result"]')));
+  await noHScroll('gjeld');
+  await shot('09-gjeld');
+  await page.goto(`${base}#/oversikt`);
+  await page.waitForSelector('[data-testid="available"]');
+  const r2 = safeToSpend({ today: TODAY, settings: st.settings, transactions: st.transactions, categories: st.categories, fixed: [...st.fixed, ...debtsAsFixed(st.debts, st.fixed, st.transactions, TODAY)] });
+  check(`disponibelt med gjeld og sparing = ${norm(formatKr(r2.available))}`, norm(await page.textContent('[data-testid="available"]')) === norm(formatKr(r2.available)));
+
+  console.log('\n■ Abonnement');
+  await page.goto(`${base}#/plan?vis=faste`);
+  await page.waitForSelector('[data-testid="subscriptions"]');
+  await page.click('[data-testid="subscriptions"] [data-testid="sub-cancel"] >> nth=0');
+  await page.waitForSelector('[data-testid="subs-potential"]');
+  st = await getState();
+  check('abonnement merkt «sei opp»', Object.values(st.subscriptions).some((v) => v.status === 'cancel' && v.date === TODAY));
+  await noHScroll('faste + abonnement');
+  await shot('10-abonnement');
+
+  console.log('\n■ Utvikling');
+  await page.goto(`${base}#/utvikling`);
+  await page.waitForSelector('[data-testid="trend-table"]');
+  const trendRows = await page.locator('[data-testid="trend-table"] tbody tr').count();
+  check(`utviklingstabell har rader (${trendRows})`, trendRows > 5);
+  await page.selectOption('[data-testid="trend-category"]', 'daglegvarer');
+  await page.waitForFunction(() => location.hash.includes('c=daglegvarer'));
+  check('kategorival i utvikling', true);
+  await noHScroll('utvikling');
+  await shot('11-utvikling');
+  await page.goto(`${base}#/oversikt`);
+
   console.log('\n■ Kategorisering med regel');
+  // Den nye perioden (frå 25. nov.) har berre løn; dei ukategoriserte ligg i førre periode
+  await page.waitForSelector('[data-testid="month-label"]');
+  check('ingen ukategoriserte i ny periode', !(await page.isVisible('text=Sorter dei no')));
+  await page.click('button[aria-label="Førre periode"]');
   await page.click('text=Sorter dei no');
   await page.waitForSelector('[data-testid="tx-list"]');
   await shot('02-transaksjonar');
@@ -187,7 +291,7 @@ try {
   const [download] = await Promise.all([page.waitForEvent('download'), page.click('[data-testid="backup"]')]);
   const backupText = readFileSync(await download.path(), 'utf8');
   const restored = parseBackup(backupText);
-  check(`backup kan lesast inn att (${restored.transactions.length} transaksjonar)`, restored.transactions.length === 118 && restored.fixed.length === 2 && restored.rules.length === 1);
+  check(`backup kan lesast inn att (${restored.transactions.length} transaksjonar)`, restored.transactions.length === 118 && restored.fixed.length === 2 && restored.rules.length === 1 && restored.goals.length === 1 && restored.debts.length === 1);
   check('filnamn på backup', /^pengekontroll-backup-\d{4}-\d{2}-\d{2}\.json$/.test(download.suggestedFilename()));
   // Gjenoppretting: slett alt, last inn backupen att
   await page.evaluate(() => localStorage.clear());
@@ -198,7 +302,7 @@ try {
   await page.click('dialog.sheet .sheet-actions button:has-text("Gjenopprett")');
   await page.waitForSelector('text=Backupen er gjenoppretta');
   st = await getState();
-  check('gjenoppretting gir same data att', st.transactions.length === 118 && st.fixed.length === 2 && st.rules.length === 1 && st.settings.payday === 25);
+  check('gjenoppretting gir same data att', st.transactions.length === 118 && st.fixed.length === 2 && st.rules.length === 1 && st.settings.payday === 25 && st.budgets.length >= 5 && st.goals.length === 1 && st.debts.length === 1 && Object.keys(st.subscriptions).length === 1);
 
   console.log('\n■ Mørk modus og offline');
   await page.emulateMedia({ colorScheme: 'dark' });

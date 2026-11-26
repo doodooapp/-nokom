@@ -2,11 +2,11 @@
 import { DEFAULT_CATEGORIES, KINDS, UNCATEGORIZED } from './categories.js';
 import { isISODate } from './dates.js';
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 export const APP_ID = 'okonomi-kontroll';
 
 export function defaultSettings() {
-  return { payday: null, weekendRule: 'before', expectedIncome: null, savingsGoal: 0 };
+  return { payday: null, weekendRule: 'before', expectedIncome: null, savingsGoal: 0, goalsSince: null };
 }
 
 export function defaultState(nowIso = new Date().toISOString()) {
@@ -19,6 +19,10 @@ export function defaultState(nowIso = new Date().toISOString()) {
     fixed: [],
     accounts: [],
     ignoredRecurring: [],
+    budgets: [],
+    goals: [],
+    debts: [],
+    subscriptions: {},
     settings: defaultSettings(),
     meta: { createdAt: nowIso, lastImportAt: null, lastBackupAt: null },
   };
@@ -98,7 +102,43 @@ function cleanFixed(f, i) {
 
 function cleanAccountEntry(a, i) {
   if (!a || typeof a !== 'object') fail(`Konto ${i + 1} er ugyldig`);
-  return { number: str(a.number, 'kontonummer'), name: typeof a.name === 'string' ? a.name : '', kind: a.kind === 'spare' ? 'spare' : 'bruk' };
+  const kind = a.kind === 'spare' ? 'spare' : 'bruk';
+  return { number: str(a.number, 'kontonummer'), name: typeof a.name === 'string' ? a.name : '', kind, since: kind === 'spare' && isISODate(a.since) ? a.since : null };
+}
+
+function cleanBudget(b, i) {
+  if (!b || typeof b !== 'object') fail(`Budsjett ${i + 1} er ugyldig`);
+  if (!isInt(b.amount) || b.amount < 0) fail(`Budsjett ${i + 1} har ugyldig beløp`);
+  return { categoryId: str(b.categoryId, 'kategori i budsjett'), amount: b.amount };
+}
+
+function cleanGoal(g, i) {
+  if (!g || typeof g !== 'object') fail(`Sparemål ${i + 1} er ugyldig`);
+  if (!isInt(g.target) || g.target <= 0) fail(`Sparemål ${i + 1} har ugyldig målbeløp`);
+  if (g.start !== undefined && g.start !== null && (!isInt(g.start) || g.start < 0)) fail(`Sparemål ${i + 1} har ugyldig startbeløp`);
+  if (g.deadline && !isISODate(g.deadline)) fail(`Sparemål ${i + 1} har ugyldig frist`);
+  return { id: str(g.id, 'id på sparemål'), name: str(g.name, 'namn på sparemål'), icon: typeof g.icon === 'string' ? g.icon : '🎯', target: g.target, start: g.start || 0, deadline: g.deadline || null };
+}
+
+function cleanDebt(d, i) {
+  if (!d || typeof d !== 'object') fail(`Gjeld ${i + 1} er ugyldig`);
+  if (!isInt(d.balance) || d.balance < 0) fail(`Gjeld ${i + 1} har ugyldig saldo`);
+  if (!isISODate(d.balanceDate)) fail(`Gjeld ${i + 1} har ugyldig saldodato`);
+  if (!isInt(d.payment) || d.payment < 0) fail(`Gjeld ${i + 1} har ugyldig månadsbeløp`);
+  const day = d.day === null || d.day === undefined ? null : Number(d.day);
+  if (day !== null && (!isInt(day) || day < 1 || day > 31)) fail(`Gjeld ${i + 1} har ugyldig forfallsdag`);
+  const rate = d.rate === null || d.rate === undefined || d.rate === '' ? null : Number(d.rate);
+  if (rate !== null && (!Number.isFinite(rate) || rate < 0 || rate > 100)) fail(`Gjeld ${i + 1} har ugyldig rente`);
+  return { id: str(d.id, 'id på gjeld'), name: str(d.name, 'namn på gjeld'), balance: d.balance, balanceDate: d.balanceDate, payment: d.payment, day, rate, match: typeof d.match === 'string' ? d.match : '', autoDeduct: d.autoDeduct !== false };
+}
+
+function cleanSubscriptions(s) {
+  const out = {};
+  if (!s || typeof s !== 'object' || Array.isArray(s)) return out;
+  for (const [key, v] of Object.entries(s)) {
+    if (v && ['keep', 'cancel', 'cancelled'].includes(v.status)) out[key] = { status: v.status, date: isISODate(v.date) ? v.date : null };
+  }
+  return out;
 }
 
 function cleanSettings(s) {
@@ -110,6 +150,7 @@ function cleanSettings(s) {
     weekendRule: s.weekendRule === 'after' ? 'after' : 'before',
     expectedIncome: isInt(s.expectedIncome) && s.expectedIncome > 0 ? s.expectedIncome : null,
     savingsGoal: isInt(s.savingsGoal) && s.savingsGoal > 0 ? s.savingsGoal : 0,
+    goalsSince: isISODate(s.goalsSince) ? s.goalsSince : null,
   };
 }
 
@@ -148,6 +189,10 @@ export function migrate(raw) {
     fixed: arr(raw.fixed, 'Faste utgifter').map(cleanFixed),
     accounts: arr(raw.accounts, 'Kontoar').map(cleanAccountEntry),
     ignoredRecurring: arr(raw.ignoredRecurring, 'Ignorerte forslag').filter((k) => typeof k === 'string'),
+    budgets: arr(raw.budgets, 'Budsjett').map(cleanBudget).filter((b) => ids.has(b.categoryId)),
+    goals: arr(raw.goals, 'Sparemål').map(cleanGoal),
+    debts: arr(raw.debts, 'Gjeld').map(cleanDebt),
+    subscriptions: cleanSubscriptions(raw.subscriptions),
     settings: cleanSettings(raw.settings),
     meta: {
       createdAt: typeof meta.createdAt === 'string' ? meta.createdAt : new Date().toISOString(),

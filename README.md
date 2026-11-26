@@ -10,15 +10,19 @@ Appen er laga for CSV-filer frå **SpareBank 1 (SMN)**, men kan òg lese andre b
 - Dette repoet er **offentleg** og inneheld berre programkoden. Legg **aldri** bankfiler (`.csv`) eller backupfiler her. `.gitignore` stoppar dei vanlegaste filnamna.
 - Slettar du nettlesardata, forsvinn dataa i appen. Ta backup under **Meir → Data og backup**.
 
-## Funksjonar (fase 1)
+## Funksjonar
 
 | Side | Innhald |
 |---|---|
-| **Oversikt** | Disponibelt til lønning (+ per dag), inn/brukt/spart per månad, kvar pengane gjekk per kategori samanlikna med snittet, og stader du brukar mest. |
-| **Liste** | Alle transaksjonar med søk og filter. Trykk på ei transaksjon for å endre kategori. Appen kan hugse valet som ein regel. Med **+** legg du inn kontantkjøp og liknande. |
-| **Faste** | Faste utgifter per månad og år, status for perioden (betalt / kjem), og forslag som er funne automatisk i transaksjonane. |
-| **Importer** | CSV-import med førehandsvising, kjenning av dubletter, val av kolonnar for ukjende format, og erstatting av manuelle føringar. |
-| **Meir** | Lønningsdag, forventa løn, sparemål, kontoar (bruks- og sparekonto), kategoriar, reglar og backup. |
+| **Oversikt** | Disponibelt til lønning (+ per dag). Når lønningsdag er sett, følgjer oversikta **perioden frå løn til løn** (elles kalendermånader): inn/brukt/spart, budsjettstatus, kvar pengane gjekk samanlikna med snittet, utvikling siste 6 periodar og stader du brukar mest. |
+| **Liste** | Alle transaksjonar med søk og filter på periode og kategori. Trykk for å endre kategori. Appen kan hugse valet som ein regel. **+** for kontantkjøp og liknande. |
+| **Plan → Budsjett** | Tak per kategori per periode, med forslag frå det du faktisk brukar, framdriftslinjer og åtvaring nær/over taket. |
+| **Plan → Sparing** | Sparemål (t.d. buffer) med framdrift og frist. Overføringar til kontoen du merkjer som sparekonto blir fordelte på måla automatisk. Appen reknar ut kor mykje du må setje av per lønning. |
+| **Plan → Gjeld** | Klarna, Resurs, Walley og anna kreditt: estimert saldo, når du er ferdig (med rente), snøballmetoden og «kva om du betaler X kr meir». Betalingane blir rekna med i det disponible. |
+| **Plan → Faste** | Faste utgifter, automatiske forslag, og gjennomgang av abonnement med pris per år («behald / sei opp / sagt opp» og åtvaring om trekk etter oppseiing). |
+| **Utvikling** | Stolpediagram og tabell per kategori for dei siste 6 periodane. |
+| **Importer** | CSV-import med førehandsvising, dublettkontroll, kolonneval for ukjende format og erstatting av manuelle føringar. |
+| **Meir** | Lønningsdag, forventa løn, sparing per lønning, kontoar, kategoriar, reglar og backup. |
 
 ### Slik blir «Disponibelt til lønning» rekna ut
 
@@ -26,12 +30,12 @@ Appen er laga for CSV-filer frå **SpareBank 1 (SMN)**, men kan òg lese andre b
 Inntekt i perioden (eller forventa løn viss løna ikkje er importert enno)
 − brukt hittil i perioden
 − overført til sparing
-− faste utgifter som ikkje er trekte enno i perioden
-− det som står att av sparemålet
+− faste utgifter og gjeldsbetalingar som ikkje er trekte enno i perioden
+− det som står att av «sparing per lønning»
 = disponibelt  →  delt på dagar til neste løn = per dag
 ```
 
-Fell lønningsdagen på helg eller ein raud dag (til dømes 1. juledag), blir han flytta til bankdagen før. Det kan endrast til bankdagen etter. Kjem løna nokre dagar for tidleg, startar den nye perioden den dagen.
+Fell lønningsdagen på helg eller ein raud dag (til dømes 1. juledag), blir han flytta til bankdagen før. Det kan endrast til bankdagen etter. Kjem løna inntil 10 dagar for tidleg (t.d. før jul), startar den nye perioden den dagen.
 
 ## Hente fil frå SpareBank 1 SMN
 
@@ -67,6 +71,6 @@ npm run fixtures    # lag testfilene i tests/fixtures på nytt (oppdikta data)
 
 Struktur:
 
-- `js/core/`: rein logikk utan DOM (CSV, beløp, datoar, kategorisering, statistikk, faste trekk, lønningsperiode, lagring). Testane brukar dei same filene som appen.
+- `js/core/`: rein logikk utan DOM (CSV, beløp, datoar, kategorisering, statistikk, periodar, budsjett, sparemål, gjeld, abonnement, utvikling, lagring). Testane brukar dei same filene som appen.
 - `js/ui/`: sidene i appen.
 - `sw.js`: offline-støtte. **Auk `VERSION` i `sw.js` og `APP_VERSION` i `js/main.js` ved kvar endring**, elles får ikkje installerte appar den nye versjonen.

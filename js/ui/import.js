@@ -170,7 +170,7 @@ function successCard(r) {
     r.suggestions ? h('p', { style: { margin: 0 } }, `Appen fann ${r.suggestions} moglege faste trekk.`) : null,
     h('div', { class: 'actions' },
       r.uncategorized ? h('a', { class: 'btn btn-primary', href: '#/transaksjonar?c=ukategorisert' }, 'Sorter ukategoriserte') : null,
-      r.suggestions ? h('a', { class: 'btn', href: '#/faste' }, 'Sjå faste utgifter') : null,
+      r.suggestions ? h('a', { class: 'btn', href: '#/plan?vis=faste' }, 'Sjå faste utgifter') : null,
       h('a', { class: 'btn', href: '#/oversikt' }, 'Til oversikta')));
 }
 

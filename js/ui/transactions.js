@@ -1,9 +1,9 @@
 // Transaksjonsliste med filter, redigering, kategorisering og manuell føring.
 import { h, icon, openSheet, confirmDialog, toast, field, segmented, segmentedValue, categorySelect } from './dom.js';
 import { formatKr, parseAmount } from '../core/money.js';
-import { monthKey, monthLabel, formatDateShort, WEEKDAY_NAMES, weekday, isISODate } from '../core/dates.js';
+import { formatDateShort, WEEKDAY_NAMES, weekday, isISODate } from '../core/dates.js';
 import { normalizeText, merchantKey, formatAccount, newId } from '../core/text.js';
-import { monthsWithData } from '../core/stats.js';
+import { framesFor } from './shared.js';
 import { recategorizeAll, createCategorizer } from '../core/categories.js';
 
 const PAGE = 200;
@@ -13,10 +13,11 @@ function dateHeading(iso) {
   return `${day[0].toUpperCase()}${day.slice(1)} ${formatDateShort(iso, true)}`;
 }
 
-export function filterTransactions(transactions, { m, c, q }) {
+/** Filtrer på periode ({ from, to }), kategori og tekst. */
+export function filterTransactions(transactions, { range, c, q }) {
   const nq = q ? normalizeText(q) : '';
   return transactions
-    .filter((t) => (!m || monthKey(t.date) === m) && (!c || t.categoryId === c) && (!nq || normalizeText(`${t.description} ${t.note || ''}`).includes(nq)))
+    .filter((t) => (!range || (t.date >= range.from && t.date < range.to)) && (!c || t.categoryId === c) && (!nq || normalizeText(`${t.description} ${t.note || ''}`).includes(nq)))
     .sort((a, b) => (a.date === b.date ? 0 : a.date < b.date ? 1 : -1));
 }
 
@@ -165,16 +166,19 @@ export function openNewTransactionSheet(ctx) {
 
 export function renderTransactions(ctx) {
   const { state, params } = ctx;
-  const filters = { m: params.get('m') || '', c: params.get('c') || '', q: params.get('q') || '' };
+  const frames = framesFor(ctx);
+  const legacyMonth = params.get('m');
+  const filters = { k: params.get('k') || (legacyMonth && frames.mode === 'month' ? legacyMonth : ''), c: params.get('c') || '', q: params.get('q') || '' };
+  if (legacyMonth && frames.mode === 'period' && !filters.k) filters.k = frames.keyFor(`${legacyMonth}-15`);
   const cats = new Map(state.categories.map((c) => [c.id, c]));
-  const months = monthsWithData(state.transactions);
+  const keys = frames.keysWithData();
   let limit = PAGE;
 
   const search = h('input', { class: 'input', type: 'search', placeholder: 'Søk i tekst', value: filters.q, 'aria-label': 'Søk', 'data-testid': 'search' });
-  const monthSel = h('select', { class: 'input', 'aria-label': 'Månad', 'data-testid': 'filter-month' },
-    h('option', { value: '' }, 'Alle månader'),
-    months.map((m) => h('option', { value: m, selected: m === filters.m }, monthLabel(m))));
-  if (filters.m && !months.includes(filters.m)) monthSel.append(h('option', { value: filters.m, selected: true }, monthLabel(filters.m)));
+  const monthSel = h('select', { class: 'input', 'aria-label': frames.mode === 'period' ? 'Periode' : 'Månad', 'data-testid': 'filter-month' },
+    h('option', { value: '' }, frames.mode === 'period' ? 'Alle periodar' : 'Alle månader'),
+    keys.map((k) => h('option', { value: k, selected: k === filters.k }, frames.get(k).label)));
+  if (filters.k && !keys.includes(filters.k)) monthSel.append(h('option', { value: filters.k, selected: true }, frames.get(filters.k).label));
   const catFilter = h('select', { class: 'input', 'aria-label': 'Kategori', 'data-testid': 'filter-category' },
     h('option', { value: '' }, 'Alle kategoriar'),
     state.categories.map((c) => h('option', { value: c.id, selected: c.id === filters.c }, `${c.icon} ${c.name}`)));
@@ -183,7 +187,7 @@ export function renderTransactions(ctx) {
   const listWrap = h('div', { class: 'card', style: { padding: '4px 12px' } });
 
   function drawList() {
-    const rows = filterTransactions(state.transactions, filters);
+    const rows = filterTransactions(state.transactions, { range: filters.k ? frames.get(filters.k) : null, c: filters.c, q: filters.q });
     const total = rows.reduce((s, t) => s + t.amount, 0);
     summary.textContent = `${rows.length} ${rows.length === 1 ? 'transaksjon' : 'transaksjonar'} · sum ${formatKr(total, { decimals: 'auto', signed: true })}`;
     if (!rows.length) {
@@ -213,7 +217,7 @@ export function renderTransactions(ctx) {
 
   const sync = () => {
     filters.q = search.value.trim();
-    filters.m = monthSel.value;
+    filters.k = monthSel.value;
     filters.c = catFilter.value;
     limit = PAGE;
     ctx.replaceParams('transaksjonar', filters);

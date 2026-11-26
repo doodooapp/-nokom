@@ -24,7 +24,7 @@ function payCard(ctx) {
     if (expected.value.trim() && (e === null || e < 0)) { err.textContent = 'Forventa løn er ikkje eit gyldig beløp.'; err.hidden = false; return; }
     if (goal.value.trim() && (g === null || g < 0)) { err.textContent = 'Sparemålet er ikkje eit gyldig beløp.'; err.hidden = false; return; }
     ctx.update((st) => {
-      st.settings = { payday: payday.value ? Number(payday.value) : null, weekendRule: segmentedValue(weekend, 'weekend') || 'before', expectedIncome: e || null, savingsGoal: g || 0 };
+      st.settings = { ...st.settings, payday: payday.value ? Number(payday.value) : null, weekendRule: segmentedValue(weekend, 'weekend') || 'before', expectedIncome: e || null, savingsGoal: g || 0 };
     });
     toast('Innstillingane er lagra.');
   });
@@ -33,7 +33,7 @@ function payCard(ctx) {
     field('Lønningsdag', payday),
     h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Når lønningsdagen er helg eller raud dag, kjem løna'), weekend),
     field('Forventa løn etter skatt (kr)', expected, 'Blir brukt i utrekninga til løna faktisk er importert.'),
-    field('Sparemål per månad (kr)', goal, 'Betal deg sjølv først: beløpet blir trekt frå det disponible til du har overført det til sparing.'),
+    field('Sparing per lønning (kr)', goal, 'Betal deg sjølv først: beløpet blir trekt frå det disponible til du har overført det til sparekontoen. Sparemåla finn du under Plan → Sparing.'),
     err,
     h('div', { style: { marginTop: '14px' } }, save));
 }
@@ -50,6 +50,7 @@ function accountsCard(ctx) {
       ctx.update((s) => {
         const acc = s.accounts.find((x) => x.number === a.number);
         acc.name = name.value.trim();
+        if (acc.kind !== kind.value) acc.since = kind.value === 'spare' ? ctx.today : null;
         acc.kind = kind.value;
         changed = recategorizeAll(s);
       });
@@ -59,7 +60,7 @@ function accountsCard(ctx) {
     kind.addEventListener('change', commit);
     return h('li', { style: { padding: '10px 0', borderBottom: '1px solid var(--border)' } },
       h('div', { class: 'row between', style: { marginBottom: '6px' } },
-        h('strong', { class: 'num' }, formatAccount(a.number)),
+        h('strong', { class: 'num' }, formatAccount(a.number), a.kind === 'spare' && a.since ? h('span', { class: 'tiny muted', style: { fontWeight: 400 } }, ` · sparing frå ${formatDateShort(a.since)}`) : null),
         h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onClick: async () => {
           if (!(await confirmDialog(`Fjerne konto ${formatAccount(a.number)} frå lista? Transaksjonane blir ikkje sletta.`, { okLabel: 'Fjern', danger: true }))) return;
           ctx.update((s) => { s.accounts = s.accounts.filter((x) => x.number !== a.number); recategorizeAll(s); });
@@ -69,7 +70,7 @@ function accountsCard(ctx) {
   const addBtn = h('button', { type: 'button', class: 'btn btn-sm', onClick: () => openAddAccount(ctx) }, 'Legg til sparekonto');
   return h('section', { class: 'card' },
     h('h2', {}, 'Kontoar'),
-    h('p', { class: 'card-sub' }, 'Pengar flytta frå brukskonto til sparekonto blir rekna som sparing. Flytting mellom andre eigne kontoar blir ikkje tald som forbruk.'),
+    h('p', { class: 'card-sub' }, 'Pengar flytta frå brukskonto til sparekonto blir rekna som sparing (frå datoen kontoen vart merkt som sparekonto). Flytting mellom andre eigne kontoar blir ikkje tald som forbruk.'),
     rows.length ? h('ul', { class: 'list' }, rows) : h('p', { class: 'muted small' }, 'Kontoar blir lagde til automatisk når du importerer ei fil.'),
     h('div', { style: { marginTop: '10px' } }, addBtn));
 }
@@ -90,7 +91,8 @@ function openAddAccount(ctx) {
         if (digits.length < 4) { setError('Skriv eit gyldig kontonummer.'); return false; }
         if (ctx.state.accounts.some((a) => a.number === digits)) { setError('Kontoen finst alt.'); return false; }
         let changed = 0;
-        ctx.update((s) => { s.accounts.push({ number: digits, name: name.value.trim(), kind: segmentedValue(body, 'kind') }); changed = recategorizeAll(s); });
+        const k = segmentedValue(body, 'kind');
+        ctx.update((s) => { s.accounts.push({ number: digits, name: name.value.trim(), kind: k, since: k === 'spare' ? ctx.today : null }); changed = recategorizeAll(s); });
         toast(changed ? `Konto lagt til. ${changed} transaksjonar fekk ny kategori.` : 'Konto lagt til.');
         return true;
       },
@@ -115,6 +117,7 @@ function openCategorySheet(ctx, existing = null) {
         ctx.update((s) => {
           s.categories = s.categories.filter((c) => c.id !== existing.id);
           s.rules = s.rules.filter((r) => r.categoryId !== existing.id);
+          s.budgets = s.budgets.filter((b) => b.categoryId !== existing.id);
           for (const t of s.transactions) if (t.categoryId === existing.id) { t.categoryId = UNCATEGORIZED; t.categorySource = 'auto'; }
           for (const f of s.fixed) if (f.categoryId === existing.id) f.categoryId = UNCATEGORIZED;
           recategorizeAll(s);
@@ -239,6 +242,6 @@ export function renderSettings(ctx) {
     categoriesCard(ctx),
     rulesCard(ctx),
     dataCard(ctx),
-    h('p', { class: 'tiny faint', style: { textAlign: 'center', margin: '20px 0 0' } }, 'Pengekontroll · versjon 1.0.1 · Data blir aldri sendt frå eininga.'));
+    h('p', { class: 'tiny faint', style: { textAlign: 'center', margin: '20px 0 0' } }, 'Pengekontroll · versjon 1.1.0 · Data blir aldri sendt frå eininga.'));
 }
 
