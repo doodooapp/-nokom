@@ -1,0 +1,14 @@
+{
+  "name": "okonomi-kontroll",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Personleg økonomiapp: få oversikt over kvar pengane går. Data blir berre lagra på eigen eining.",
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/core.test.mjs",
+    "test:e2e": "node tests/e2e.mjs",
+    "check": "node scripts/check.mjs",
+    "fixtures": "node tests/fixtures/generate.mjs",
+    "start": "node scripts/serve.mjs"
+  }
+}

@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="nn">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Pengekontroll</title>
+  <meta name="description" content="Få oversikt over kvar pengane går. Data blir berre lagra på eininga di.">
+  <meta name="theme-color" content="#f3f4f7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0e0f12" media="(prefers-color-scheme: dark)">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Pengekontroll">
+  <link rel="stylesheet" href="css/app.css">
+  <script type="module" src="js/main.js"></script>
+</head>
+<body>
+  <header class="topbar"><div class="topbar-inner"><h1 id="title">Pengekontroll</h1></div></header>
+  <main id="view" tabindex="-1"><p class="muted">Lastar …</p></main>
+  <nav class="tabbar" aria-label="Hovudmeny"><div class="tabbar-inner"></div></nav>
+  <div id="toast-root" aria-live="polite"></div>
+  <noscript><p style="padding:16px">Pengekontroll treng JavaScript for å fungere.</p></noscript>
+</body>
+</html>

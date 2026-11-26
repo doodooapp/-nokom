@@ -1,0 +1,7 @@
+# Repoet er offentleg: ALDRI legg ekte bankfiler eller backupar her.
+*.csv
+!tests/fixtures/*.csv
+pengekontroll-backup-*.json
+pengekontroll-raadata.json
+node_modules/
+.DS_Store
